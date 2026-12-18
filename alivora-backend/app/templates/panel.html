@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Alivora · {{page|title}}</title><link rel="stylesheet" href="/admin/style.css"></head>
+<body>
+{% macro token() %}<input type="hidden" name="csrf" value="{{csrf}}">{% endmacro %}
+{% macro toggle(name,value,title) %}<label class="switch"><input name="{{name}}" type="checkbox" {% if value %}checked{% endif %}>{{title}}</label>{% endmacro %}
+{% macro number(key,title,val,lo=0,hi=10000000,step=1) %}<label>{{title}}<input type="number" name="{{key}}" value="{{val}}" min="{{lo}}" max="{{hi}}" step="{{step}}" required></label>{% endmacro %}
+<header><div class="brand"><span>✳</span> Alivora <small>Owner</small></div>
+{% if page!='login' %}
+<form action="/admin/logout" method="post">{{token()}}<button class="light">Sign out</button></form>
+{% endif %}</header>
+{% if page!='login' %}<nav>{% for tab in pages %}<a href="/admin/{{tab}}" {% if page==tab %}aria-current="page"{% endif %}>{{tab|title}}</a>{% endfor %}</nav>{% endif %}
+<main class="{{page}}">
+{% if notice %}<p role="status">{{notice}}</p>{% endif %}
+{% if page=='login' %}
+<section><small>Private console</small><h1>Welcome back</h1>
+<form action="/admin/login" method="post"><label>Owner password<input type="password" required name="password" autocomplete="current-password"></label><button>Sign in</button></form></section>
+{% else %}
+<h1>{{page|title}}{% if page=='audit' %} log{% endif %}</h1>
+{% endif %}
+{% if page=='dashboard' %}
+<p>Last 30 days · UTC</p>
+<div class="cards">
+{% for title,value in [('Devices',devices),('Name recordings',clips),('Chat requests',rows|sum(attribute=1)),('Cloud service','Paused' if cfg.kill_switch else 'Active')] %}
+<section><small>{{title}}</small><strong>{{value}}</strong></section>{% endfor %}</div>
+<section><h2>Daily usage</h2>
+{% if not priced %}<p>Set the three cost rates in the environment to display estimates.</p>{% else %}<p>Approximate costs use current rates. Zero rates exclude those charges.</p>{% endif %}
+<div class="scroll"><table><thead><tr><th>Date</th><th>Chats</th><th>Tokens in</th><th>Tokens out</th><th>TTS characters</th><th>Est. USD</th></tr></thead>
+<tbody>{% for day,n,i,o,t,cost in rows %}<tr><td>{{day}}</td><td>{{n}}</td><td>{{i}}</td><td>{{o}}</td><td>{{t}}</td><td>{{'%.5f'|format(cost) if priced else '—'}}</td></tr>{% else %}<tr><td colspan="6">No usage yet.</td></tr>{% endfor %}</tbody></table></div></section>
+{% elif page=='providers' %}
+<section><h2>Add provider</h2>
+<form method="post">{{token()}}<input type="hidden" name="action" value="add"><div class="grid">
+<label>Display name<input name="name" required maxlength="70"></label>
+<label>Protocol<select name="type">{% for typ in ['gemini','openai_compatible','elevenlabs'] %}<option>{{typ}}</option>{% endfor %}</select></label>
+<label>Key reference and approved URL<select name="key_env_name">{% for key,url in keys.items() %}<option value="{{key}}">{{key}} · {{url}}</option>{% endfor %}</select></label></div><button>Add provider</button></form></section>
+{% for p in providers %}
+<section><h2>{{p.name}} <small>{{'Enabled' if p.enabled else 'Disabled'}}</small></h2>
+<p>{{p.type}} · {{p.base_url}}</p><p>{{p.key_env_name}} · Key configured: {{'yes' if configured[p.id] else 'no'}}</p>
+<form method="post" class="inline">{{token()}}<input type="hidden" name="id" value="{{p.id}}">
+<button name="action" value="toggle" class="light">{{'Disable' if p.enabled else 'Enable'}}</button><button name="action" value="test">Test connection</button></form>
+{% for m in models if m.provider_id==p.id %}
+<form method="post" class="row">{{token()}}<span>{{m.model_id}} · {{m.kind}}</span>
+<input type="hidden" name="id" value="{{p.id}}"><input type="hidden" name="model_id" value="{{m.model_id}}">
+<button name="action" value="model_toggle" class="light">{{'Disable' if m.enabled else 'Enable'}} model</button></form>{% endfor %}
+<form method="post" class="inline">{{token()}}<input type="hidden" name="id" value="{{p.id}}">
+<label>New model ID<input name="model_id" required></label><label>Kind<select name="kind">{% if p.type!='elevenlabs' %}<option>chat</option>{% endif %}<option>tts</option></select></label>
+<button name="action" value="model">Add model</button></form></section>
+{% endfor %}
+{% elif page=='routes' %}
+<p>Saved routes apply to the next request. Disabled providers and models are skipped.</p>
+{% for r in routes %}{% set chat=r.feature=='chat' %}
+<section><h2>{{'Chat' if chat else 'Name recordings'}}</h2>
+<form method="post">{{token()}}<input type="hidden" name="feature" value="{{r.feature}}">
+<div class="grid">
+{% for slot,provider,model in [('primary',r.primary_provider,r.primary_model),('fallback',r.fallback_provider,r.fallback_model)] %}
+<label>{{slot|title}}<select name="{{slot}}">{% if slot=='fallback' %}<option value="">None</option>{% endif %}
+{% for m in models if m.kind==('chat' if chat else 'tts') %}
+<option value="{{m.provider_id}}:{{m.model_id}}" {% if m.provider_id==provider and m.model_id==model %}selected{% endif %}>{{names[m.provider_id]}} · {{m.model_id}}{{' (disabled)' if not m.enabled else ''}}</option>
+{% endfor %}</select></label>{% endfor %}
+{{number('max_tokens','Maximum tokens',r.max_tokens,1,2048)}}{{number('temperature','Temperature',r.temperature,0,2,0.01)}}
+{% if chat %}
+<label>OpenAI-compatible limit field<select name="token_field">{% for field in ['max_tokens','max_completion_tokens'] %}<option {% if r.params_json.get('token_field')==field %}selected{% endif %}>{{field}}</option>{% endfor %}</select></label>
+{% else %}
+<label>Primary voice ID<input name="voice_id" value="{{r.params_json.get('voice_id','')}}" required></label>
+<label>Fallback voice ID<input name="fallback_voice_id" value="{{r.params_json.get('fallback_voice_id','')}}"></label>
+{% endif %}</div>{% if not chat %}<p>Token and temperature controls apply to Gemini speech. Other speech adapters use their native voice settings.</p>{% endif %}<button>Save route</button></form></section>
+{% endfor %}
+{% elif page=='config' %}
+<form method="post">{{token()}}
+<section><h2>Availability</h2>
+{{toggle('kill_switch',cfg.kill_switch,'Kill switch · pause registration, chat and name generation')}}
+<label>Minimum Android version<input name="min_app_version" value="{{cfg.min_app_version}}" required></label>
+<div class="grid">{% for k,v in cfg.feature_flags.items() %}{{toggle('f_'+k,v,k|replace('_',' ')|capitalize)}}{% endfor %}</div></section>
+<section><h2>Speech guards</h2><p>Checked guards apply a limit when supported by the Android client.</p>
+{{number('speech_daily_cap','Daily speech limit when the cap guard is on',cfg.speech_daily_cap,1,1000)}}
+<div class="grid">{% for k,v in cfg.guards.items() %}{{toggle('g_'+k,v,k|replace('_',' ')|capitalize)}}{% endfor %}</div></section>
+<section><h2>Daily caps per device</h2>
+{% for p in plans %}<h3>{{p|title}}</h3><div class="grid">{{number(p+'_chat_requests','Chats',cfg.daily_caps[p].chat_requests)}}{{number(p+'_tts_chars','TTS characters',cfg.daily_caps[p].tts_chars)}}</div>{% endfor %}
+<button>Save config</button></section></form>
+{% elif page=='lines' %}
+<form method="post">{{token()}}<input type="hidden" name="catalog" value="present">
+<section><h2>Disable by ID</h2><p>Check a box to disable the line. Clear it to enable the line again.</p>
+<div class="grid lines">{% for key in ids %}<label class="switch"><input type="checkbox" name="off" value="{{key}}" {% if key in cfg.disabled_line_ids %}checked{% endif %}>{{key}}</label>{% endfor %}</div>
+<button>Save line settings</button></section></form>
+{% elif page=='devices' %}
+{% for d in rows %}<section><h2>{{d.id}}</h2><p>Joined {{d.created_at.strftime('%Y-%m-%d')}} · Last seen {{d.last_seen.strftime('%Y-%m-%d %H:%M')}} UTC</p>
+<form action="/admin/devices" method="post" class="inline">{{token()}}<input type="hidden" name="id" value="{{d.id}}">
+<label>Plan<select name="plan">{% for p in plans %}<option {% if d.plan==p %}selected{% endif %}>{{p}}</option>{% endfor %}</select></label><button>Update plan</button></form></section>
+{% else %}<section>No devices yet.</section>{% endfor %}
+{% elif page=='audit' %}
+<section>{% for item in rows %}<div class="row"><span><b>{{item.action}}</b> {{item.detail}}</span><small>{{item.ts.strftime('%Y-%m-%d %H:%M:%S')}} UTC</small></div>{% else %}No changes yet.{% endfor %}</section>
+{% elif page=='names' %}
+{% include "names.html" %}
+{% endif %}
+{% if page in ('audit','devices','names') %}<div class="row">
+{% if index %}<a href="/admin/{{page}}/{{index-1}}">Previous</a>{% endif %}{% if more %}<a href="/admin/{{page}}/{{index+1}}">Next</a>{% endif %}</div>{% endif %}
+</main></body></html>
