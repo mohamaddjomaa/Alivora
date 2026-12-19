@@ -1,0 +1,122 @@
+Alivora backend · Dynamic speech · 19 December 2026
+
+POST /v1/speak and admin controls
+=================================
+Backend source only. No deployment or Android changes. The ZIP contains the
+complete project. The patch applies to the original alivora-backend.zip source
+and omits this report. It passed git apply --check, applied to a clean copy,
+and every patched file matched the tested source byte for byte.
+
+On deployment
+=============
+Back up the database. Run python -m alembic upgrade head and python -m app.seed
+before starting the service. The existing start.sh runs both when BOOTSTRAP=1.
+Check Routes → Speak for the intended ElevenLabs voice. An existing ElevenLabs
+name route supplies the initial model and voice. Later edits are independent.
+The new flag defaults to on. An empty voice or missing provider key leaves
+new synthesis unavailable. Set TTS_USD_PER_THOUSAND for cost estimates.
+
+Decisions
+=========
+* Matching name-lines, the endpoint uses device auth, plan blocking and
+  shared daily tts_chars. The original name endpoint has no separate
+  requests-per-minute limit. The kill switch and flag return HTTP 503
+  with status disabled, including on hits. The daily cap returns HTTP 200
+  with status limit. No text is echoed on validation or provider errors.
+* UTC daily requests include accepted cache hits, failures and limits.
+  Generated characters count once, including in the aggregate TTS figure.
+* The default 100 MiB budget (RECORDING_CACHE_MAX_BYTES) covers all recording
+  audio payloads. Oldest first. Name and reminder clips have no time expiry.
+  A clip larger than the whole budget is served uncached.
+* Reply hits expire at 24 hours. Startup, writes and a minute sweep purge old
+  rows. Matching reminder requests promote live replies to reminder retention.
+  An admin clear removes reply rows only. In-flight calls may finish later.
+* Concurrent duplicates wait up to about 1.25 seconds for cached audio, then
+  return unavailable if the original is still running. A failed provider
+  attempt refunds the reservation. The existing ten-minute job lease and
+  possibility of a daily reservation surviving a process crash still apply.
+* Only hashes, audio, retention class and metadata persist for speech.
+  The audio itself contains spoken words. Protect the database and backups.
+  A selected provider receives the normalized input for synthesis.
+
+Local verification
+==================
+Python 3.12.16, pytest 9.2.0. Existing pinned requirements, no additions.
+Baseline SQLite pytest -q before changes
+25 passed, 1 warning in 2.35s
+
+The original 25 tests and assertions are intact. The test fixture shares
+an empty database setup with the populated revision 0001 migration test.
+28 new cases include mock provider success and failure, fallback, duplicate
+requests, concurrent limits and cache eviction, 24-hour boundary via a
+controlled clock, plan changes, auth, flags, CSRF, admin totals, privacy,
+input validation, cache identity and preserving seeded settings.
+
+For each database the final commands were
+python -m alembic upgrade head
+python -m app.seed
+python -m app.seed
+python -m alembic check
+python -m pytest -q
+
+SQLite 3.55.0
+No new upgrade operations detected.
+.....................................................                    [100%]
+=============================== warnings summary ===============================
+../speech-env/lib/python3.12/site-packages/fastapi/testclient.py:1
+  /workspace/scratch/463e3709f0f7/speech-env/lib/python3.12/site-packages/fastapi/testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+    from starlette.testclient import TestClient as TestClient  # noqa
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+53 passed, 1 warning in 5.08s
+
+PostgreSQL with TEST_POSTGRES_URL set to a disposable local database
+postgres (PostgreSQL) 16.2
+waiting for server to start.... done
+server started
+No new upgrade operations detected.
+.....................................................                    [100%]
+=============================== warnings summary ===============================
+../speech-env/lib/python3.12/site-packages/fastapi/testclient.py:1
+  /workspace/scratch/463e3709f0f7/speech-env/lib/python3.12/site-packages/fastapi/testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+    from starlette.testclient import TestClient as TestClient  # noqa
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+53 passed, 1 warning in 8.90s
+waiting for server to shut down.... done
+server stopped
+
+Additional checks
+No broken requirements found.
+All checks passed!
+17 files already formatted
+
+Changed project files
+.env.example
+README.md
+app/admin.py
+app/api.py
+app/audio.py
+app/db.py
+app/main.py
+app/policy.py
+app/providers.py
+app/recordings.py
+app/seed.py
+app/settings.py
+app/templates/panel.html
+migrations/versions/0002_speak.py
+tests/conftest.py
+tests/test_speak.py
+tests/test_speak_upgrade.py
+VERIFICATION.txt (ZIP only)
+
+Unverified
+==========
+No production migration, Render deployment, real ElevenLabs account, voice
+access, provider response, audio quality, billing, provider retention or
+Android playback was tested. No live credentials or paid calls were used.
+Tests used HTTPX mocked providers and FastAPI TestClient. Admin HTML and
+requests were tested without visual browser review. The 24-hour boundary
+was simulated. Multi-host load, crash recovery, backup restoration, proxy
+logging and long-running retention under production traffic remain untested.

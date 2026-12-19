@@ -1,0 +1,13 @@
+<p>Only audio and its cache hash are kept. Regenerate clears the clip now. The next eligible app request can use provider credits to replace it.</p>
+{% for key,created,mime,size in rows %}
+<section>
+<code>{{key}}</code>
+<p>{{mime}} · {{size}} bytes · {{created.strftime('%Y-%m-%d %H:%M')}} UTC</p>
+<details><summary>Manage recording</summary>
+<form method="post" action="/admin/names">{{token()}}<input type="hidden" name="cache_key" value="{{key}}">
+<label class="switch"><input type="checkbox" name="confirm" required>Remove this cached recording</label>
+<button class="light" name="action" value="delete">Delete</button>
+<button name="action" value="regenerate">Regenerate on next request</button>
+</form></details>
+</section>
+{% else %}<section>No cached recordings yet.</section>{% endfor %}
